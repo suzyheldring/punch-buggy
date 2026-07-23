@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Animated,
@@ -18,6 +19,8 @@ type BuggyColorName =
   | 'White'
   | 'Black'
   | 'Other';
+
+const STORAGE_KEY = 'punch-buggy-counts';
 
 const buggyColors: {
   name: BuggyColorName;
@@ -45,12 +48,56 @@ const initialCounts: Record<BuggyColorName, number> = {
 
 export default function HomeScreen() {
   const [counts, setCounts] = useState(initialCounts);
+  const [hasLoadedSavedCounts, setHasLoadedSavedCounts] = useState(false);
+
   const [activePunch, setActivePunch] =
     useState<BuggyColorName | null>(null);
 
   const punchScale = useRef(new Animated.Value(0)).current;
   const punchOpacity = useRef(new Animated.Value(0)).current;
   const shakeX = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    async function loadSavedCounts() {
+      try {
+        const savedCounts = await AsyncStorage.getItem(STORAGE_KEY);
+
+        if (savedCounts) {
+          const parsedCounts = JSON.parse(savedCounts);
+
+          setCounts({
+            ...initialCounts,
+            ...parsedCounts,
+          });
+        }
+      } catch (error) {
+        console.log('Could not load saved punch counts:', error);
+      } finally {
+        setHasLoadedSavedCounts(true);
+      }
+    }
+
+    loadSavedCounts();
+  }, []);
+
+  useEffect(() => {
+    if (!hasLoadedSavedCounts) {
+      return;
+    }
+
+    async function saveCounts() {
+      try {
+        await AsyncStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify(counts)
+        );
+      } catch (error) {
+        console.log('Could not save punch counts:', error);
+      }
+    }
+
+    saveCounts();
+  }, [counts, hasLoadedSavedCounts]);
 
   const total = buggyColors.reduce(
     (sum, buggy) => sum + (counts[buggy.name] ?? 0),
@@ -63,58 +110,69 @@ export default function HomeScreen() {
       [colorName]: (currentCounts[colorName] ?? 0) + 1,
     }));
 
-    setActivePunch(colorName);
+    // Stop any animation currently running.
+    punchScale.stopAnimation();
+    punchOpacity.stopAnimation();
+    shakeX.stopAnimation();
+
+    // Force the graphic to remount, even when the same buggy
+    // is tapped repeatedly very quickly.
+    setActivePunch(null);
 
     punchScale.setValue(0.3);
     punchOpacity.setValue(1);
     shakeX.setValue(0);
 
-    Animated.parallel([
-      Animated.sequence([
-        Animated.timing(shakeX, {
-          toValue: -8,
-          duration: 45,
-          useNativeDriver: true,
-        }),
-        Animated.timing(shakeX, {
-          toValue: 8,
-          duration: 55,
-          useNativeDriver: true,
-        }),
-        Animated.timing(shakeX, {
-          toValue: -5,
-          duration: 45,
-          useNativeDriver: true,
-        }),
-        Animated.timing(shakeX, {
-          toValue: 4,
-          duration: 45,
-          useNativeDriver: true,
-        }),
-        Animated.timing(shakeX, {
-          toValue: 0,
-          duration: 45,
-          useNativeDriver: true,
-        }),
-      ]),
+    requestAnimationFrame(() => {
+      setActivePunch(colorName);
 
-      Animated.spring(punchScale, {
-        toValue: 1.2,
-        friction: 4,
-        tension: 130,
-        useNativeDriver: true,
-      }),
+      Animated.parallel([
+        Animated.sequence([
+          Animated.timing(shakeX, {
+            toValue: -8,
+            duration: 45,
+            useNativeDriver: true,
+          }),
+          Animated.timing(shakeX, {
+            toValue: 8,
+            duration: 55,
+            useNativeDriver: true,
+          }),
+          Animated.timing(shakeX, {
+            toValue: -5,
+            duration: 45,
+            useNativeDriver: true,
+          }),
+          Animated.timing(shakeX, {
+            toValue: 4,
+            duration: 45,
+            useNativeDriver: true,
+          }),
+          Animated.timing(shakeX, {
+            toValue: 0,
+            duration: 45,
+            useNativeDriver: true,
+          }),
+        ]),
 
-      Animated.sequence([
-        Animated.delay(300),
-        Animated.timing(punchOpacity, {
-          toValue: 0,
-          duration: 220,
+        Animated.spring(punchScale, {
+          toValue: 1.2,
+          friction: 4,
+          tension: 130,
           useNativeDriver: true,
         }),
-      ]),
-    ]).start(() => {
-      setActivePunch(null);
+
+        Animated.sequence([
+          Animated.delay(300),
+          Animated.timing(punchOpacity, {
+            toValue: 0,
+            duration: 220,
+            useNativeDriver: true,
+          }),
+        ]),
+      ]).start(() => {
+        setActivePunch(null);
+      });
     });
   }
 
@@ -130,7 +188,15 @@ export default function HomeScreen() {
         {
           text: 'Reset',
           style: 'destructive',
-          onPress: () => setCounts({ ...initialCounts }),
+          onPress: async () => {
+            try {
+              await AsyncStorage.removeItem(STORAGE_KEY);
+            } catch (error) {
+              console.log('Could not clear saved punch counts:', error);
+            }
+
+            setCounts({ ...initialCounts });
+          },
         },
       ]
     );
